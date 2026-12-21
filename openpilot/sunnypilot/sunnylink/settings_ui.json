@@ -1578,6 +1578,37 @@
               "title": "Use Metric System",
               "description": "Display speed in km/h instead of mph."
             }
+          ],
+          "sub_panels": [
+            {
+              "id": "nrdr_driver_monitoring",
+              "label": "Driver Monitoring",
+              "trigger_key": null,
+              "trigger_condition": {
+                "type": "capability",
+                "field": "nrdr_driver_monitoring_tuning_available",
+                "equals": true
+              },
+              "items": [
+                {
+                  "key": "NrdrDriverMonitoringReminderPercent",
+                  "widget": "option",
+                  "needs_onroad_cycle": true,
+                  "title": "First Reminder Timing",
+                  "description": "Adjusts the delay before the first attention reminder: higher values wait longer, lower values warn sooner, and 100% uses standard timing.",
+                  "details": "Driver monitoring stays enabled, with the same intervals between later warnings. Changes apply after reboot.",
+                  "min": 50,
+                  "max": 250,
+                  "step": 5,
+                  "unit": "%",
+                  "enablement": [
+                    {
+                      "type": "offroad_only"
+                    }
+                  ]
+                }
+              ]
+            }
           ]
         },
         {
