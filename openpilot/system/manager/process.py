@@ -177,6 +177,21 @@ class PythonProcess(ManagerProcess):
     self.shutting_down = False
 
 
+class RestartingPythonProcess(PythonProcess):
+  """Starts its process again after it dies, at most every RESTART_INTERVAL; start() above leaves a dead one dead."""
+  RESTART_INTERVAL = 10.
+  last_start = -RESTART_INTERVAL
+
+  def start(self) -> None:
+    if self.proc is not None and self.proc.exitcode is not None:
+      self.stop()  # reaps it
+    if self.proc is None:
+      if time.monotonic() - self.last_start < self.RESTART_INTERVAL:
+        return
+      self.last_start = time.monotonic()
+    super().start()
+
+
 class DaemonProcess(ManagerProcess):
   """Python process that has to stay running across manager restart.
   This is used for athena so you don't lose SSH access when restarting manager."""

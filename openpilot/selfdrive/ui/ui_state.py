@@ -18,6 +18,7 @@ from openpilot.selfdrive.modeld.helpers import chestnut_compiled
 from openpilot.selfdrive.selfdrived.alertmanager import OFFROAD_ALERTS
 
 from openpilot.selfdrive.ui.sunnypilot.ui_state import UIStateSP, DeviceSP
+from openpilot.sunnypilot import jetlink_adapter
 
 BACKLIGHT_OFFROAD = 65 if HARDWARE.get_device_type() == "mici" else 50
 BACKLIGHT_MIN = 30  # the lowest backlight the display shows properly
@@ -111,6 +112,7 @@ class UIState(UIStateSP):
     self.usb_disconnected_ts: float | None = None
     self.usb_unknown: bool = False
     self.chestnut_state = ChestnutState.DISCONNECTED
+    self.jetlink = None  # jetlink.openpilot.Status, when the chestnut icon is the link's
     self.started: bool = False
     self.ignition: bool = False
     self.recording_audio: bool = False
@@ -225,7 +227,8 @@ class UIState(UIStateSP):
       if self.started:
         self._started_frame = self.sm.frame
         self.started_time = time.monotonic()
-        self.chestnut_present = self.sm["deviceState"].chestnutPresent or (self.chestnut_compiled and self.usb_connected and not usb_host_connected())
+        self.chestnut_present = self.sm["deviceState"].chestnutPresent or (self.chestnut_compiled and self.usb_connected and not usb_host_connected() and
+                                                                                 not jetlink_adapter.link_holds_port())
 
       for callback in self._offroad_transition_callbacks:
         callback()
@@ -234,6 +237,12 @@ class UIState(UIStateSP):
 
   def _update_chestnut_state(self) -> None:
     detected = self.sm["deviceState"].chestnutPresent
+    if (link := self.jetlink) is not None and not detected:
+      self.chestnut_present = False
+      icon = link.icon(self.started, self.received_since_started("modelV2"), self.sm.alive["modelV2"] and self.sm["modelV2"].big, link.running or 'none')
+      self.chestnut_state = ChestnutState.READY if icon == 'waiting' else ChestnutState(icon)
+      return
+
     if not self.started:
       self.chestnut_present = detected
       self.chestnut_state = (ChestnutState.FAILED if self.chestnut_alert else
@@ -276,6 +285,8 @@ class UIState(UIStateSP):
     self.chestnut_active = self.params.get("ChestnutActive")
     self.chestnut_loading = self.params.get_bool("ChestnutLoading")
     self.chestnut_alert = any(self.params.get(k) is not None for k, a in OFFROAD_ALERTS.items() if k.startswith("Offroad_Chestnut") and a["severity"] >= 0)
+    link = jetlink_adapter.hooks().status()
+    self.jetlink = link if link is not None and link.enabled else None
     now = time.monotonic()
     if cable_connected():
       self.usb_disconnected_ts = None
@@ -284,7 +295,7 @@ class UIState(UIStateSP):
         self.usb_connected_ts = now
         self.usb_unknown = False
       elif self.usb_connected_ts is not None and now - self.usb_connected_ts > 10.:
-        self.usb_unknown = not any(is_chestnut_usb_id(d["vendorId"], d["productId"], True) for d in get_usb_state())
+        self.usb_unknown = self.jetlink is None and not any(is_chestnut_usb_id(d["vendorId"], d["productId"], True) for d in get_usb_state())
         self.usb_connected_ts = None
     elif self.usb_connected:
       if self.usb_disconnected_ts is None:

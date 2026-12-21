@@ -12,7 +12,7 @@ from openpilot.cereal import custom
 from openpilot.selfdrive.ui.mici.widgets.dialog import BigConfirmationDialog, BigDialog
 from openpilot.sunnypilot.models.helpers import get_selected_bundle
 from openpilot.sunnypilot.models.selection import selection_status
-from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigParamControl
+from openpilot.selfdrive.ui.mici.widgets.button import BigButton, BigMultiParamToggle, BigParamControl
 from openpilot.selfdrive.ui.sunnypilot.model_selection import ModelSelectionRequest
 from openpilot.selfdrive.ui.ui_state import ui_state, device
 from openpilot.selfdrive.ui.sunnypilot.model_info import (active_source, big_model_state, bundles_for_source, carrying_model,
@@ -121,8 +121,12 @@ class ModelsLayoutMici(NavScroller):
                                            description=tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when " +
                                                           "lane lines are clear. Yields around obstacles. Not available with the Default model."))
 
+    self.jetlink_toggle = BigMultiParamToggle(tr("jetlink"), "JetlinkLink", ["off", "usb", "iphone"],
+                                              description=tr("Runs a big driving model on a computer or phone plugged into the USB-C port. " +
+                                                             "The comma must have its own power, not from that port."))
+
     self.main_items = [self.current_model_info, self.select_model_btn,
-                       self.cancel_download_btn, self.refresh_btn, self.clear_cache_btn, self.blendful_toggle]
+                       self.cancel_download_btn, self.refresh_btn, self.clear_cache_btn, self.blendful_toggle, self.jetlink_toggle]
     self._scroller.add_widgets(self.main_items)
 
   def _model_selection_running(self):
@@ -253,6 +257,7 @@ class ModelsLayoutMici(NavScroller):
   def _update_state(self):
     super()._update_state()
 
+    self.jetlink_toggle.set_enabled(ui_state.is_offroad())
     self.select_model_btn.set_enabled(ui_state.is_offroad() and not self._model_selection_running())
     self.cancel_download_btn.set_visible(False)
     self.current_model_info.current_model_header._shimmer = False

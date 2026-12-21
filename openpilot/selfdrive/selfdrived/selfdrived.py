@@ -27,7 +27,7 @@ from openpilot.common.version import get_build_metadata
 from openpilot.common.hardware import HARDWARE
 
 from openpilot.sunnypilot.mads.mads import ModularAssistiveDrivingSystem
-from openpilot.sunnypilot import get_sanitize_int_param
+from openpilot.sunnypilot import get_sanitize_int_param, jetlink_adapter
 from openpilot.sunnypilot.selfdrive.car.car_specific import CarSpecificEventsSP
 from openpilot.sunnypilot.selfdrive.car.intelligent_cruise_button_management.controller import IntelligentCruiseButtonManagement
 from openpilot.sunnypilot.selfdrive.selfdrived.button_state_tracker import ButtonStateTracker
@@ -154,7 +154,11 @@ class SelfdriveD:
     self.state_machine = StateMachine()
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
-    self.ignored_processes = {'mapd', }
+    self.jetlink = jetlink_adapter.hooks()
+    self.jetlink_swaps = self.jetlink.swap_events(DT_CTRL)
+    self.jetlink_runtime = self.jetlink.runtime()
+    # a dead link owner costs the big model, never engagement
+    self.ignored_processes = {'mapd', jetlink_adapter.OWNER}
 
     # Determine startup event
     is_remote = build_metadata.openpilot.comma_remote or build_metadata.openpilot.sunnypilot_remote
@@ -216,6 +220,22 @@ class SelfdriveD:
       self.big_model_active = True
     if not self.enabled and not model_unavailable:
       self.big_model_active = False
+
+    # Jetlink's big model joins and leaves mid-drive, with the small model driving in between
+    if self.jetlink_swaps is not None:
+      model_ok = self.sm.alive['modelV2'] and self.sm.valid['modelV2']
+      runtime = self.jetlink_runtime
+      # in control: the same rule as jetlink_adapter's engaged(), which the swap waits on
+      flags = self.jetlink_swaps.update(model_ok and runtime is not None, model_ok and self.sm['modelV2'].big,
+                                        self.enabled or self.mads.enabled, state=getattr(runtime, 'state', None) or 'none')
+      if flags.offer:
+        self.events_sp.add(custom.OnroadEventSP.EventName.bigModelAvailable)
+      if flags.link_lost:
+        self.events_sp.add(custom.OnroadEventSP.EventName.bigModelLinkLost)
+      if flags.no_entry:
+        self.events.add(EventName.bigModelLoading)
+      if flags.chime:
+        self.events_sp.add(custom.OnroadEventSP.EventName.bigModelReady)
 
     if self.sm.recv_frame['lateralManeuverPlan'] > 0:
       self.events.add(EventName.lateralManeuver)
@@ -443,7 +463,8 @@ class SelfdriveD:
     has_disable_events = self.events.contains(ET.NO_ENTRY) and (self.events.contains(ET.SOFT_DISABLE) or self.events.contains(ET.IMMEDIATE_DISABLE))
     no_system_errors = (not has_disable_events) or (len(self.events) == num_events)
     warmup_sec = 5.
-    big_model_settling = self.big_model_loading or time.monotonic() < self.big_model_ready_t + warmup_sec
+    big_model_settling = self.big_model_loading or time.monotonic() < self.big_model_ready_t + warmup_sec or \
+                         (self.jetlink_swaps is not None and self.jetlink_swaps.settling)
     if not self.sm.all_checks() and no_system_errors and not big_model_settling:  # the load holds modelV2 and friends back on purpose
       if not self.sm.all_alive():
         self.events.add(EventName.commIssue)
@@ -670,6 +691,7 @@ class SelfdriveD:
   # file reads can block for 100+ ms when the disk is busy, so keep them off the 100 Hz loop
   def params_thread(self, evt):
     while not evt.is_set():
+      self.jetlink_runtime = self.jetlink.runtime()
       self.chestnut_loading = self.params.get_bool("ChestnutLoading")
       self.chestnut_active = self.params.get("ChestnutActive")
       self.is_metric = self.params.get_bool("IsMetric")

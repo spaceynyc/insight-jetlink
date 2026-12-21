@@ -41,6 +41,7 @@ from openpilot.selfdrive.controls.lib import honda_angle_timing
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value
 from openpilot.selfdrive.modeld.modeld import ChestnutGpuState
 
+from openpilot.sunnypilot import jetlink_adapter
 from openpilot.sunnypilot.modeld_v2.fill_model_msg import fill_model_msg, fill_pose_msg, PublishState, get_curvature_from_output
 from openpilot.sunnypilot.modeld_v2.parse_model_outputs import Parser
 from openpilot.sunnypilot.modeld_v2.blendful import Blendful
@@ -77,6 +78,13 @@ def _find_driving_pkl(bundle):
   if _pkl_exists(pkl_path):
     return pkl_path
   return None
+
+
+def has_timed_action_head(model) -> bool:
+  """Does the model that drives turn action_t into its own action? Jetlink's big model is not a ModelState."""
+  if (timed := getattr(model, 'timed_action_head', None)) is not None:
+    return timed
+  return 'action' in model.output_slices
 
 
 class FrameMeta:
@@ -160,6 +168,11 @@ class ModelState(ModelStateBase):
         # written through the host mapping: a tensor op here compiles a kernel mid-drive, ~0.5 s on the first turn
         history = np.frombuffer(queue.uop.buffer.as_memoryview(allow_zero_copy=True), dtype=queue.dtype.fmt).reshape(queue.shape)
         history[..., [log.Desire.turnLeft, log.Desire.turnRight]] = 0
+
+  @property
+  def timed_action_head(self) -> bool:
+    return 'action_t' in self.numpy_inputs and ('action' in self.vision_output_slices or
+                                                any('action' in slices for slices in self._policy_slices_list))
 
   @property
   def mlsim(self) -> bool:
@@ -293,7 +306,7 @@ def main(demo=False):
   override = _find_driving_pkl(None) is not None
   if not override and not bundle_ready(get_active_bundle(chestnut=False)):
     raise RuntimeError("Driving model unavailable: QCOM standby failed startup validation")
-  CHESTNUT = (chestnut_present() or cable_connected()) and (override or bundle_ready(get_active_bundle(chestnut=True)))
+  CHESTNUT = (chestnut_present() or (cable_connected() and not jetlink_adapter.link_holds_port())) and (override or bundle_ready(get_active_bundle(chestnut=True)))
   if CHESTNUT:
     from tinygrad.runtime.ops_amd import AMDDevice
     AMDDevice.wait_timeout_ms = 3000
@@ -359,6 +372,10 @@ def main(demo=False):
     params.put_bool("ChestnutActive", model is not None)
   if model is None:
     model = small_model
+  HOOKS = jetlink_adapter.hooks()
+  if HOOKS.prepare(CHESTNUT):
+    # drives as the small model until the big one is ready
+    model = HOOKS.attach(model, small_model, cam_w, cam_h)
   params.put_bool("ChestnutLoading", False)
   assert model is not None
   cloudlog.warning(f"models loaded in {time.monotonic() - st:.1f}s, modeld starting")
@@ -405,7 +422,6 @@ def main(demo=False):
   atm_lookahead = honda_angle_timing.manual_lookahead(params) if atm_angle_mode else None
 
   # TODO Move smooth seconds to action function
-  long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
   prev_action = log.ModelDataV2.Action()
 
   DH = DesireHelper(insight=insight)
@@ -462,6 +478,7 @@ def main(demo=False):
       camera_offset_helper.load_offset(params, ramp_from_zero=insight)
       blendful_enabled = params.get_bool("Blendful")
     lat_delay = model.lat_delay + model.LAT_SMOOTH_SECONDS
+    long_delay = CP.longitudinalActuatorDelay + model.LONG_SMOOTH_SECONDS
     if sm.updated["extrinsicsCalibration"] and sm.seen['narrowRoadCameraState'] and sm.seen['deviceState']:
       device_from_calib_euler = np.array(sm["extrinsicsCalibration"].rpyCalib, dtype=np.float32)
       dc = DEVICE_CAMERAS[(str(sm['deviceState'].deviceType), str(sm['narrowRoadCameraState'].sensor))]
@@ -497,8 +514,7 @@ def main(demo=False):
     action_delay = DT_MDL / 2 # middle of the interval between model output (current state) and next frame (expected state)
     lat_action_t = lat_delay + frame_delay + action_delay
     if atm_angle_mode:
-      timed_head = ('action_t' in model.numpy_inputs and
-                    ('action' in model.vision_output_slices or any('action' in slices for slices in model._policy_slices_list)))
+      timed_head = has_timed_action_head(model)
       model.lat_delay, lat_action_t = honda_angle_timing.model_times(sm["lateralDelay"].lateralDelay, frame_delay, action_delay, atm_lookahead, timed_head)
       lat_delay = model.lat_delay
     long_action_t = long_delay + frame_delay + action_delay
@@ -511,7 +527,7 @@ def main(demo=False):
     if 'lateral_control_params' in model.numpy_inputs:
       inputs['lateral_control_params'] = np.array([v_ego, lat_delay], dtype=np.float32)
 
-    if 'action_t' in model.numpy_inputs:
+    if 'action_t' in model.numpy_inputs or hasattr(model, 'handovers'):  # Jetlink's big model always takes it
       inputs['action_t'] = np.array([lat_action_t, long_action_t], dtype=np.float32)
 
     if 'fidx' in model.numpy_inputs:
@@ -520,6 +536,7 @@ def main(demo=False):
     if 'speed_limit' in model.numpy_inputs:
       inputs['speed_limit'] = np.zeros(1, dtype=np.float32)
 
+    model.frame_drop_ratio = frame_drop_ratio
     mt1 = time.perf_counter()
     try:
       send_chestnut = (chestnut_state is not None and
@@ -538,6 +555,8 @@ def main(demo=False):
       model_output = None
     mt2 = time.perf_counter()
     model_execution_time = mt2 - mt1
+    if HOOKS.handed_over(model):  # a switch stalls a frame or two
+      run_count, frame_drop_ratio = 0, 0.
 
     if model_output is not None:
       modelv2_send = messaging.new_message('modelV2')
@@ -569,7 +588,8 @@ def main(demo=False):
       if turn_clear_pending and desire_state[log.Desire.turnLeft] + desire_state[log.Desire.turnRight] < 0.1:
         turn_clear_pending = False
         for turn_model in filter(None, (model, small_model)):
-          turn_model.clear_turn_desire()
+          if hasattr(turn_model, 'clear_turn_desire'):  # not Jetlink's big model
+            turn_model.clear_turn_desire()
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
       mdv2sp_send.valid = modelv2_send.valid
