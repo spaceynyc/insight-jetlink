@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from openpilot.cereal import custom, log
+from openpilot.cereal import custom, log, messaging
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.sunnypilot import jetlink_adapter
@@ -68,3 +68,24 @@ def test_big_model_action_takes_modeld_v2_call():
   plain = action_from(out, prev, 0.3, 0.4, 20., None, **kwargs)
   nudged = action_from(out, prev, 0.3, 0.4, 20., lambda k: 0.001, **kwargs)
   assert nudged.desiredCurvature > plain.desiredCurvature > 0.
+
+
+@pytest.mark.parametrize('enabled, mads, want', [(False, False, False), (True, False, True), (False, True, True)])
+def test_engaged_reads_real_messages(enabled, mads, want):
+  sm = {name: getattr(messaging.new_message(name), name) for name in ('carState', 'carControl', 'carControlSP')}
+  sm['carControl'].enabled = enabled
+  sm['carControlSP'].mads.enabled = mads
+  assert jetlink_adapter.adapter().engaged(sm) is want
+
+
+def test_runtime_has_the_state_selfdrived_reads(own_params):
+  # selfdrived falls back to 'none' for no state, which would hide a renamed field
+  from jetlink.openpilot.status import Runtime
+  assert 'state' in Runtime._fields
+
+
+def test_ui_reads_status_with_the_link_off():
+  from openpilot.selfdrive.ui.ui_state import ChestnutState
+  status = jetlink_adapter.hooks().status()
+  assert status.enabled is False and status.running is None
+  assert ChestnutState(status.icon(False, False, False, 'none'))

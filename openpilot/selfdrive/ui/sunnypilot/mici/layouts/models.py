@@ -121,7 +121,8 @@ class ModelsLayoutMici(NavScroller):
                                            description=tr("Adds a gentle nudge toward lane center on top of the model's own steering, stronger when " +
                                                           "lane lines are clear. Yields around obstacles. Not available with the Default model."))
 
-    self.jetlink_toggle = BigMultiParamToggle(tr("jetlink"), "JetlinkLink", ["off", "usb", "iphone"],
+    # "wi-fi" is for testing over SSH; the toggle needs a name for every value JetlinkLink can hold
+    self.jetlink_toggle = BigMultiParamToggle(tr("jetlink"), "JetlinkLink", ["off", "usb", "iphone", "wi-fi"],
                                               description=tr("Runs a big driving model on a computer or phone plugged into the USB-C port. " +
                                                              "The comma must have its own power, not from that port."))
 
