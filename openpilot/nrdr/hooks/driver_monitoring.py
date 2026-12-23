@@ -14,10 +14,10 @@ def validate_reminder_percent(value) -> int | None:
     except UnicodeDecodeError:
       return None
   if isinstance(value, str):
-    if not 2 <= len(value) <= 3 or not value.isascii() or not value.isdecimal():
+    if not 2 <= len(value) <= 4 or not value.isascii() or not value.isdecimal():
       return None
     value = int(value)
-  if type(value) is not int or not 50 <= value <= 250 or value % 5:
+  if type(value) is not int or not 50 <= value <= 2500 or value % 5:
     return None
   return value
 

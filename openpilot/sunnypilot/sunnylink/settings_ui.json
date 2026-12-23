@@ -1598,7 +1598,7 @@
                   "description": "Adjusts the delay before the first attention reminder: higher values wait longer, lower values warn sooner, and 100% uses standard timing.",
                   "details": "Driver monitoring stays enabled, with the same intervals between later warnings. Changes apply after reboot.",
                   "min": 50,
-                  "max": 250,
+                  "max": 2500,
                   "step": 5,
                   "unit": "%",
                   "enablement": [

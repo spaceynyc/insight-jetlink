@@ -351,5 +351,5 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"HondaLiveLearningGas", {PERSISTENT | BACKUP, BOOL}},
     {"NrdrResetLiveGas", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"NrdrLiveGasResetStatus", {CLEAR_ON_MANAGER_START, STRING}},
-    {"NrdrDriverMonitoringReminderPercent", {PERSISTENT | BACKUP, INT, "250"}},
+    {"NrdrDriverMonitoringReminderPercent", {PERSISTENT | BACKUP, INT, "2500"}},
 };

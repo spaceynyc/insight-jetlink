@@ -33,7 +33,7 @@ class TestDriverMonitoringTiming(unittest.TestCase):
     self.assertEqual(settings._MAX_NO_RESPONSE, 1)
 
   def test_first_reminder_shifts_timeline_without_stacking_multipliers(self):
-    for percent in range(50, 251, 5):
+    for percent in range(50, 2501, 5):
       with self.subTest(percent=percent):
         settings = upstream_settings()
         before = vars(settings).copy()
@@ -46,40 +46,40 @@ class TestDriverMonitoringTiming(unittest.TestCase):
           self.assertAlmostEqual(new[0], old[0] * percent / 100)
           self.assertAlmostEqual(new[1] - new[0], old[1] - old[0])
           self.assertAlmostEqual(new[2] - new[1], old[2] - old[1])
-          self.assertLess(new[2] + settings._NO_RESPONSE_TIMEOUT, 60.)
+          self.assertLess(new[2] + settings._NO_RESPONSE_TIMEOUT, 180.)
           edited.update(keys)
         for key in before.keys() - edited:
           self.assertEqual(getattr(settings, key), before[key])
 
-  def test_250_percent_exact_schedule(self):
+  def test_2500_percent_exact_schedule(self):
     settings = upstream_settings()
-    apply_driver_monitoring_policy(settings, 250)
-    self.assertEqual([getattr(settings, f"_VISION_POLICY_ALERT_{n}_TIMEOUT") for n in (1, 2, 3)], [12.5, 15.5, 20.5])
-    self.assertEqual([getattr(settings, f"_WHEELTOUCH_POLICY_ALERT_{n}_TIMEOUT") for n in (1, 2, 3)], [12.5, 22.5, 32.5])
+    apply_driver_monitoring_policy(settings, 2500)
+    self.assertEqual([getattr(settings, f"_VISION_POLICY_ALERT_{n}_TIMEOUT") for n in (1, 2, 3)], [125., 128., 133.])
+    self.assertEqual([getattr(settings, f"_WHEELTOUCH_POLICY_ALERT_{n}_TIMEOUT") for n in (1, 2, 3)], [125., 135., 145.])
 
   def test_reapplication_never_compounds_and_100_restores_upstream(self):
     settings = upstream_settings()
     before = vars(settings).copy()
-    apply_driver_monitoring_policy(settings, 250)
+    apply_driver_monitoring_policy(settings, 2500)
     tuned = copy.deepcopy(vars(settings))
-    apply_driver_monitoring_policy(settings, 250)
+    apply_driver_monitoring_policy(settings, 2500)
     self.assertEqual(vars(settings), tuned)
     apply_driver_monitoring_policy(settings, 100)
     self.assertEqual({key: getattr(settings, key) for key in before}, before)
 
   def test_malformed_values_fall_back_to_upstream(self):
-    for value in (True, False, 0, 49, 251, 55.0, "nan", "inf", "100.0", " 100", b"\xff", [], {}, 51, "1" * 5000):
+    for value in (True, False, 0, 49, 2501, 5000, 2505, 55.0, "nan", "inf", "100.0", " 100", b"\xff", [], {}, 51, "1" * 5000):
       with self.subTest(value=value):
         self.assertIsNone(validate_reminder_percent(value))
         settings = upstream_settings()
         before = vars(settings).copy()
         apply_driver_monitoring_policy(settings, value)
         self.assertEqual({key: getattr(settings, key) for key in before}, before)
-    for value in (50, "100", b"250"):
+    for value in (50, "100", b"2500"):
       self.assertEqual(validate_reminder_percent(value), int(value))
 
   def test_settings_initializer_calls_hook(self):
-    for percent in (50, 100, 250):
+    for percent in (50, 100, 2500):
       expected = upstream_settings()
       apply_driver_monitoring_policy(expected, percent)
       actual = settings_from_source(lambda settings: apply_driver_monitoring_policy(settings, percent))
